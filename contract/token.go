@@ -29,7 +29,7 @@ func Init(payload *string) *string {
 
 	// Only contract owner can initialize
 	owner := sdk.GetEnvKey("contract.owner")
-	caller := sdk.GetEnvKey("msg.caller")
+	caller := activeCaller()
 	// TOKEN-01: nil-check both owner and caller before any dereference.
 	if msg, ok := tokencore.CheckInitAuth(owner, caller); !ok {
 		sdk.Abort(msg)
@@ -143,7 +143,7 @@ func Burn(payload *string) *string {
 	if p.Amount == nil || p.Amount.Sign() == 0 {
 		sdk.Abort("Amount must be greater than 0")
 	}
-	caller := sdk.GetEnvKey("msg.caller")
+	caller := activeCaller()
 	if caller == nil {
 		sdk.Abort("Caller required")
 	}
@@ -185,7 +185,7 @@ func Transfer(payload *string) *string {
 		sdk.Abort("Amount must be greater than 0")
 	}
 
-	caller := sdk.GetEnvKey("msg.caller")
+	caller := activeCaller()
 	if caller == nil {
 		sdk.Abort("Caller required")
 	}
@@ -232,7 +232,7 @@ func TransferFrom(payload *string) *string {
 		sdk.Abort("Amount must be greater than 0")
 	}
 
-	caller := sdk.GetEnvKey("msg.caller")
+	caller := activeCaller()
 	if caller == nil {
 		sdk.Abort("Caller required")
 	}
@@ -284,7 +284,7 @@ func Approve(payload *string) *string {
 	}
 	validateAddress(p.Spender)
 
-	caller := sdk.GetEnvKey("msg.caller")
+	caller := activeCaller()
 	if caller == nil {
 		sdk.Abort("Caller required")
 	}
@@ -326,7 +326,7 @@ func IncreaseAllowance(payload *string) *string {
 	}
 	validateAddress(p.Spender)
 
-	caller := sdk.GetEnvKey("msg.caller")
+	caller := activeCaller()
 	if caller == nil {
 		sdk.Abort("Caller required")
 	}
@@ -370,7 +370,7 @@ func DecreaseAllowance(payload *string) *string {
 	}
 	validateAddress(p.Spender)
 
-	caller := sdk.GetEnvKey("msg.caller")
+	caller := activeCaller()
 	if caller == nil {
 		sdk.Abort("Caller required")
 	}
