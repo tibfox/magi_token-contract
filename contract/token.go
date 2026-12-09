@@ -29,7 +29,7 @@ func Init(payload *string) *string {
 
 	// Only contract owner can initialize
 	owner := sdk.GetEnvKey("contract.owner")
-	caller := activeCaller()
+	caller := sdk.ActiveCaller()
 	// TOKEN-01: nil-check both owner and caller before any dereference.
 	if msg, ok := tokencore.CheckInitAuth(owner, caller); !ok {
 		sdk.Abort(msg)
@@ -143,15 +143,12 @@ func Burn(payload *string) *string {
 	if p.Amount == nil || p.Amount.Sign() == 0 {
 		sdk.Abort("Amount must be greater than 0")
 	}
-	caller := activeCaller()
-	if caller == nil {
-		sdk.Abort("Caller required")
-	}
-	decBalance(*caller, p.Amount)
+	caller := sdk.RequireActiveCaller()
+	decBalance(caller, p.Amount)
 	supply := getSupply()
 	newSupply := safeSub(supply, p.Amount)
 	setSupply(newSupply)
-	emitTransfer(*caller, "", p.Amount) // ERC-20: burn is transfer to zero address
+	emitTransfer(caller, "", p.Amount) // ERC-20: burn is transfer to zero address
 	return jsonResponse(SuccessResponse{Success: true})
 }
 
@@ -185,11 +182,8 @@ func Transfer(payload *string) *string {
 		sdk.Abort("Amount must be greater than 0")
 	}
 
-	caller := activeCaller()
-	if caller == nil {
-		sdk.Abort("Caller required")
-	}
-	from := *caller
+	caller := sdk.RequireActiveCaller()
+	from := caller
 
 	if from == p.To {
 		sdk.Abort("Cannot transfer to self")
@@ -232,11 +226,8 @@ func TransferFrom(payload *string) *string {
 		sdk.Abort("Amount must be greater than 0")
 	}
 
-	caller := activeCaller()
-	if caller == nil {
-		sdk.Abort("Caller required")
-	}
-	spender := *caller
+	caller := sdk.RequireActiveCaller()
+	spender := caller
 
 	if p.From == p.To {
 		sdk.Abort("Cannot transfer to same address")
@@ -284,11 +275,8 @@ func Approve(payload *string) *string {
 	}
 	validateAddress(p.Spender)
 
-	caller := activeCaller()
-	if caller == nil {
-		sdk.Abort("Caller required")
-	}
-	owner := *caller
+	caller := sdk.RequireActiveCaller()
+	owner := caller
 
 	if owner == p.Spender {
 		sdk.Abort("Cannot approve self")
@@ -326,11 +314,8 @@ func IncreaseAllowance(payload *string) *string {
 	}
 	validateAddress(p.Spender)
 
-	caller := activeCaller()
-	if caller == nil {
-		sdk.Abort("Caller required")
-	}
-	owner := *caller
+	caller := sdk.RequireActiveCaller()
+	owner := caller
 
 	if owner == p.Spender {
 		sdk.Abort("Cannot approve self")
@@ -370,11 +355,8 @@ func DecreaseAllowance(payload *string) *string {
 	}
 	validateAddress(p.Spender)
 
-	caller := activeCaller()
-	if caller == nil {
-		sdk.Abort("Caller required")
-	}
-	owner := *caller
+	caller := sdk.RequireActiveCaller()
+	owner := caller
 
 	if owner == p.Spender {
 		sdk.Abort("Cannot approve self")
