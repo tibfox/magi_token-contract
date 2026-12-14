@@ -200,13 +200,35 @@ before calling a newer one.
 ## Build
 
 ```bash
-tinygo build -gc=custom -scheduler=none -panic=trap -no-debug -target=wasm-unknown -o test/artifacts/main.wasm ./contract
+GOTOOLCHAIN=go1.25.10 tinygo build -gc=custom -scheduler=none -panic=trap -no-debug -target=wasm-unknown -o test/artifacts/main.wasm ./contract
 ```
+
+TinyGo 0.39 refuses a Go toolchain of 1.26 or newer, so the build needs one
+between that and the 1.25.7 the node dependency asks for.
+
+The `go` directive stays at **1.25.0** on purpose, so every contract is built
+with exactly go1.25.0 and the deployed bytecode can be reproduced from the commit
+alone. The directive does not reach the bytecode either way — building with it
+raised to 1.25.7 produces a byte-identical module — so there is no reason to
+raise it.
 
 ## Test
 
 ```bash
-go test ./test/...
+GOTOOLCHAIN=go1.25.10 go test ./test/...
+```
+
+The suite needs `test/artifacts/main.wasm`, which is not committed — build it
+first. On a host whose default Go is 1.27 the WasmEdge cgo binding dies with
+`invalid pointer found on stack` before any test runs, which is why the toolchain
+is pinned here too.
+
+`go test` will refuse to start with `updates to go.mod needed`, because the node
+dependency requires a `go` directive of 1.25.7 and this repo declares 1.25.0.
+Raise it locally and **do not commit that change**:
+
+```bash
+go mod edit -go=1.25.7 && GOTOOLCHAIN=go1.25.10 go test ./test/... ; go mod edit -go=1.25.0
 ```
 
 ## Project Structure
@@ -235,17 +257,40 @@ magi_token/
 
 ## RC Consumption
 
-| Function           | Avg RC |
-|--------------------|--------|
-| Queries            | 100    |
-| unpause            | 100    |
-| pause              | 106    |
-| burn               | 146    |
-| decreaseAllowance  | 166    |
-| increaseAllowance  | 166    |
-| approve            | 170    |
-| changeOwner        | 183    |
-| transfer           | 210    |
-| mint               | 231    |
-| transferFrom       | 373    |
-| init               | 821    |
+Measured on the node this repo pins (see the `replace vsc-node` line in `go.mod`),
+charging what mainnet charges today: from consensus **0.15.0** a new stored byte
+costs **1 RC instead of 19**, and a call that runs out of budget is charged at most
+what it was given to spend. Each figure is the median of that action's successful
+calls over a verbose `go test ./test/...` run; the range is what different payload
+sizes cost.
+
+The `At 19 RC` column is the same suite re-run at the old price, so the two
+columns differ only by the price.
+
+| Function           | Avg RC | Range   | At 19 RC |
+|--------------------|--------|---------|----------|
+| Queries            | 100    | —       | 100      |
+| pause / unpause    | 100    | —       | 106      |
+| approve            | 134    | 123–170 | 170      |
+| changeOwner        | 145    | 137–147 | 163      |
+| burn               | 156    | 143–254 | 156      |
+| decreaseAllowance  | 166    | 151–210 | 166      |
+| increaseAllowance  | 166    | 158–210 | 166      |
+| transfer           | 174    | 160–254 | 210      |
+| mint               | 177    | 174–265 | 231      |
+| init               | 245    | 245–339 | 821      |
+| transferFrom       | 335    | 304–459 | 374      |
+
+`init` fell 3.3× because its stored config is all new bytes. `burn`,
+`increaseAllowance` and `decreaseAllowance` do not move at all: they rewrite a
+value that already exists, and rewritten bytes were always charged the read
+price. `pause` fell below the 100 RC minimum every call pays.
+
+Three of the figures this replaces were measured over fewer test cases than the
+suite now has, so they are not all a like-for-like comparison: the table
+previously published 146 for `burn` (156 here at the same price), 183 for
+`changeOwner` (163) and 373 for `transferFrom` (374).
+
+Every action here is small enough that the 15,000 RC a slot's user contract
+calls share from consensus 0.20.0 is not a practical limit — it takes about 40
+`transferFrom` calls in one block to reach it.
