@@ -148,8 +148,11 @@ func TestFullFlowLargeNumbers(t *testing.T) {
 	payload := []byte(`{"name":"Big Token","symbol":"BIG","decimals":18,"maxSupply":"115792089237316195423570985008687907853269984665640564039457584007913129639935"}`)
 	CallContract(t, ct, "init", payload, nil, ownerAddress, true, uint(200_000_000), "")
 
-	// Mint a very large amount
-	CallContract(t, ct, "mint", []byte(`{"amount":"1000000000000000000000000000000000000"}`), nil, ownerAddress, true, uint(100_000_000), "")
+	// Mint a very large amount.
+	// 150M, not 100M: mint also keeps the cumulative "minted" counter that the
+	// burnIsFinal policy caps against, and writing a 37-digit value to it costs
+	// ~12M gas here (1094 RC in all, far below any protocol limit).
+	CallContract(t, ct, "mint", []byte(`{"amount":"1000000000000000000000000000000000000"}`), nil, ownerAddress, true, uint(150_000_000), "")
 
 	// Transfer half
 	CallContract(t, ct, "transfer", []byte(`{"to":"hive:alice","amount":"500000000000000000000000000000000000"}`), nil, ownerAddress, true, uint(100_000_000), "")

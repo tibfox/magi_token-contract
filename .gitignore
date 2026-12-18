@@ -10,3 +10,4 @@ results.csv
 .config/
 .cache/
 go/
+bin/

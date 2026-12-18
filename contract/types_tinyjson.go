@@ -47,8 +47,22 @@ func (v *InitPayload) UnmarshalTinyJSON(in *jlexer.Lexer) {
 			v.Symbol = string(in.String())
 		case "decimals":
 			v.Decimals = uint8(in.Uint8())
+			v.HasDecimals = true
 		case "maxSupply":
 			v.MaxSupply = parseBigInt(in.String())
+		case "unstakeBlocks":
+			// hand-written: accepts a JSON number or a decimal string
+			v.UnstakeBlocks = readUint64(in)
+			v.HasUnstakeBlocks = true
+		case "rewardBps":
+			// hand-written: accepts a JSON number or a decimal string
+			v.RewardBps = readUint64(in)
+		case "rewardPeriodBlocks":
+			// hand-written: accepts a JSON number or a decimal string
+			v.RewardPeriodBlocks = readUint64(in)
+		case "burnIsFinal":
+			// hand-written: a JSON bool, anything else fails the payload
+			v.BurnIsFinal = in.Bool()
 		default:
 			in.SkipRecursive()
 		}
@@ -74,6 +88,14 @@ func (v InitPayload) MarshalTinyJSON(out *jwriter.Writer) {
 	} else {
 		out.String("0")
 	}
+	out.RawString(`,"unstakeBlocks":`)
+	out.Uint64(v.UnstakeBlocks)
+	out.RawString(`,"rewardBps":`)
+	out.Uint64(v.RewardBps)
+	out.RawString(`,"rewardPeriodBlocks":`)
+	out.Uint64(v.RewardPeriodBlocks)
+	out.RawString(`,"burnIsFinal":`)
+	out.Bool(v.BurnIsFinal)
 	out.RawByte('}')
 }
 
@@ -667,6 +689,27 @@ func (v SupplyResponse) MarshalTinyJSON(out *jwriter.Writer) {
 }
 
 func (v SupplyResponse) MarshalJSON() ([]byte, error) {
+	w := jwriter.Writer{}
+	v.MarshalTinyJSON(&w)
+	return w.Buffer.BuildBytes(), w.Error
+}
+
+// SupplyInfoResponse (hand-written, like the big.Int fields above)
+func (v SupplyInfoResponse) MarshalTinyJSON(out *jwriter.Writer) {
+	out.RawString(`{"totalSupply":`)
+	writeBig(out, v.TotalSupply)
+	out.RawString(`,"minted":`)
+	writeBig(out, v.Minted)
+	out.RawString(`,"maxSupply":`)
+	writeBig(out, v.MaxSupply)
+	out.RawString(`,"mintable":`)
+	writeBig(out, v.Mintable)
+	out.RawString(`,"burnIsFinal":`)
+	out.Bool(v.BurnIsFinal)
+	out.RawByte('}')
+}
+
+func (v SupplyInfoResponse) MarshalJSON() ([]byte, error) {
 	w := jwriter.Writer{}
 	v.MarshalTinyJSON(&w)
 	return w.Buffer.BuildBytes(), w.Error

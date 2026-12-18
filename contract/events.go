@@ -11,6 +11,30 @@ import (
 // MAGI Token - Event Emission (tinyjson)
 // ==========================================
 
+// ==================
+// Generic Event
+// ==================
+
+// emitEvent writes one {"type":...,"attributes":{...}} log. Attributes are
+// ordered string pairs: amounts, heights and flags are strings, like every
+// other value this contract emits.
+func emitEvent(eventType string, attrs [][2]string) {
+	w := jwriter.Writer{}
+	w.RawString(`{"type":`)
+	w.String(eventType)
+	w.RawString(`,"attributes":{`)
+	for i, kv := range attrs {
+		if i > 0 {
+			w.RawByte(',')
+		}
+		w.String(kv[0])
+		w.RawByte(':')
+		w.String(kv[1])
+	}
+	w.RawString(`}}`)
+	sdk.Log(string(w.Buffer.BuildBytes()))
+}
+
 // ==============
 // Init Event
 // ==============
@@ -85,6 +109,20 @@ func emitPaused(by string) {
 	w := jwriter.Writer{}
 	event.MarshalTinyJSON(&w)
 	sdk.Log(string(w.Buffer.BuildBytes()))
+}
+
+// ======================
+// Mint Policy Event
+// ======================
+
+// emitBurnPolicy is emitted by init only when the deployment opts into final
+// burns, so a default deployment's log output is unchanged.
+func emitBurnPolicy(by string, burnIsFinal bool) {
+	value := "false"
+	if burnIsFinal {
+		value = "true"
+	}
+	emitEvent("burnPolicy", [][2]string{{"by", by}, {"burnIsFinal", value}})
 }
 
 func emitUnpaused(by string) {

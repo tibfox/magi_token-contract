@@ -10,12 +10,32 @@ import "math/big"
 // Payload Types (Input)
 // ===================================
 
-// InitPayload for init action
+// InitPayload for init action.
+// UnstakeBlocks is optional: OMIT it for defaultUnstakeBlocks. An explicit 0 is
+// REFUSED, because 0 means instant unbonding to setUnstakePeriod and meant the
+// default here -- one literal with two meanings in one contract. Omit the field
+// for the default, or call setUnstakePeriod after init for an instant exit.
+// BurnIsFinal is optional and fixed for the life of the contract: false
+// (absent) caps circulating supply, true caps cumulative minted.
 type InitPayload struct {
-	Name      string   `json:"name"`
-	Symbol    string   `json:"symbol"`
-	Decimals  uint8    `json:"decimals"`
-	MaxSupply *big.Int `json:"-"`
+	Name     string `json:"name"`
+	Symbol   string `json:"symbol"`
+	Decimals uint8  `json:"decimals"`
+	// HasDecimals distinguishes an absent field from an explicit 0. See Init.
+	HasDecimals   bool     `json:"-"`
+	MaxSupply     *big.Int `json:"-"`
+	UnstakeBlocks uint64   `json:"unstakeBlocks"`
+	// HasUnstakeBlocks distinguishes an absent field from an explicit 0.
+	HasUnstakeBlocks bool `json:"-"`
+	// RewardBps is the optional starting staking yield, in basis points of a
+	// staker's own stake per RewardPeriodBlocks. 0 (the default) means no
+	// accrual until the owner calls setRewardRate.
+	RewardBps uint64 `json:"rewardBps"`
+	// RewardPeriodBlocks is what "RewardBps per period" is measured over.
+	// IMMUTABLE once set, because it is the denominator of every accrual the
+	// contract has recorded. 0 means defaultRewardPeriodBlocks (~1 week).
+	RewardPeriodBlocks uint64 `json:"rewardPeriodBlocks"`
+	BurnIsFinal        bool   `json:"burnIsFinal"`
 }
 
 // TransferPayload for transfer action
@@ -81,6 +101,18 @@ type BalanceResponse struct {
 // SupplyResponse for supply queries
 type SupplyResponse struct {
 	TotalSupply *big.Int `json:"-"`
+}
+
+// SupplyInfoResponse for the supplyInfo query.
+// Mintable is what mint would still accept; Minted is cumulative and never
+// decreases, so with burnIsFinal it is Minted, not TotalSupply, that the cap
+// is measured against.
+type SupplyInfoResponse struct {
+	TotalSupply *big.Int
+	Minted      *big.Int
+	MaxSupply   *big.Int
+	Mintable    *big.Int
+	BurnIsFinal bool
 }
 
 // AllowanceResponse for allowance queries

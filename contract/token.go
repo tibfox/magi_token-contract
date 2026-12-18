@@ -19,7 +19,12 @@ import (
 
 // Init initializes the token contract.
 // Can only be called once by the contract owner (deployment account).
-// Payload: {"name": "Token Name", "symbol": "TKN", "decimals": 3, "maxSupply": "1000000000"}
+// Payload: {"name": "Token Name", "symbol": "TKN", "decimals": 3, "maxSupply": "1000000000", "unstakeBlocks": 28800, "burnIsFinal": false}
+// unstakeBlocks is optional and sets how long unstaking takes (default 28800,
+// ~24h at 3s blocks).
+// burnIsFinal is optional and cannot be changed afterwards: false (default)
+// caps the CIRCULATING supply, so burned tokens can be minted again; true caps
+// the cumulative amount ever minted, so a burn gives up that right for good.
 //
 //go:wasmexport init
 func Init(payload *string) *string {
@@ -62,8 +67,33 @@ func Init(payload *string) *string {
 	if p.MaxSupply == nil || p.MaxSupply.Sign() == 0 {
 		sdk.Abort("MaxSupply must be greater than 0")
 	}
+	// decimals is immutable and has no setter, so a typo in the key name used to
+	// mint a permanent 0-decimal token whose every amount is off by a factor of
+	// 10^decimals against what wallets expect. 0 is a legitimate value, so
+	// absence needs its own flag -- every sibling required field (name, symbol,
+	// maxSupply) already aborts when missing.
+	if !p.HasDecimals {
+		sdk.Abort("Decimals required")
+	}
 	if p.Decimals > 18 {
 		sdk.Abort("decimals must be <= 18")
+	}
+	// An explicit 0 is ambiguous: setUnstakePeriod reads it as INSTANT unbonding,
+	// while init used to read it as "use the default". Guessing either way
+	// silently gives some deployer the opposite of what they asked for, and
+	// instant unbonding is a security property to lose by accident, so refuse it
+	// and say which to use.
+	if p.HasUnstakeBlocks && p.UnstakeBlocks == 0 {
+		sdk.Abort("unstakeBlocks: omit the field for the default, or call setUnstakePeriod for an instant exit")
+	}
+	if p.UnstakeBlocks > maxUnstakeBlocks {
+		sdk.Abort("unstakeBlocks exceeds maximum")
+	}
+	if p.RewardBps > bpsDenominator {
+		sdk.Abort("rewardBps exceeds 10000")
+	}
+	if p.RewardPeriodBlocks > maxRewardPeriodBlocks {
+		sdk.Abort("rewardPeriodBlocks exceeds maximum")
 	}
 
 	// Store token properties
@@ -76,8 +106,38 @@ func Init(payload *string) *string {
 	sdk.StateSetObject("isInit", "1")
 	sdk.StateSetObject("supply", string(bigIntToBytes(new(big.Int))))
 	sdk.StateSetObject("owner", *owner)
+	// Only an explicit period is stored and logged: leaving the key unset is
+	// what makes getUnstakeBlocks return the default, and keeps init's state
+	// writes and init log (and so its RC) exactly as they were before staking.
+	if p.UnstakeBlocks > 0 {
+		setUnstakeBlocks(p.UnstakeBlocks)
+	}
+	// Likewise, the default mint policy writes nothing.
+	if p.BurnIsFinal {
+		sdk.StateSetObject("burn_final", "1")
+	}
+	// The reward period is the denominator every accrual has been measured in
+	// since this block, so it is written once here and never again: there is no
+	// setter for it. Leaving it unset means defaultRewardPeriodBlocks.
+	if p.RewardPeriodBlocks > 0 {
+		sdk.StateSetObject(rewardPeriodKey, strconv.FormatUint(p.RewardPeriodBlocks, 10))
+	}
+	// A starting rate is optional. setRate stamps the accumulator with this
+	// block, so no stake can accrue for blocks before the token existed.
+	if p.RewardBps > 0 {
+		setRate(p.RewardBps)
+	}
 
 	emitInit(*owner, p.Name, p.Symbol, int(p.Decimals), p.MaxSupply)
+	if p.UnstakeBlocks > 0 {
+		emitUnstakePeriodChanged(*owner, defaultUnstakeBlocks, p.UnstakeBlocks)
+	}
+	if p.RewardBps > 0 {
+		emitRewardRateChanged(*owner, 0, p.RewardBps, getRewardPeriodBlocks())
+	}
+	if p.BurnIsFinal {
+		emitBurnPolicy(*owner, true)
+	}
 	return jsonResponse(SuccessResponse{Success: true})
 }
 
@@ -88,6 +148,10 @@ func Init(payload *string) *string {
 // Mint creates new tokens and assigns them to the owner.
 // Payload: {"amount": "1000"}
 // Only the owner can mint tokens.
+//
+// What maxSupply caps depends on the deployment's burnIsFinal flag: the
+// circulating supply (burned tokens can be re-minted) or the cumulative amount
+// ever minted (they cannot). The cumulative counter is kept either way.
 //
 //go:wasmexport mint
 func Mint(payload *string) *string {
@@ -113,10 +177,17 @@ func Mint(payload *string) *string {
 	}
 	supply := getSupply()
 	newSupply := safeAdd(supply, p.Amount)
-	if newSupply.Cmp(getMaxSupply()) > 0 {
+	newMinted := safeAdd(getMinted(), p.Amount)
+	if burnIsFinal() {
+		// Cumulative: a burn does not give the amount back.
+		if newMinted.Cmp(getMaxSupply()) > 0 {
+			sdk.Abort("Exceeded max supply")
+		}
+	} else if newSupply.Cmp(getMaxSupply()) > 0 {
 		sdk.Abort("Exceeded max supply")
 	}
 	setSupply(newSupply)
+	setMinted(newMinted)
 	incBalance(owner, p.Amount)
 	emitTransfer("", owner, p.Amount) // ERC-20: mint is transfer from zero address
 	return jsonResponse(SuccessResponse{Success: true})
@@ -144,7 +215,7 @@ func Burn(payload *string) *string {
 		sdk.Abort("Amount must be greater than 0")
 	}
 	caller := sdk.RequireActiveCaller()
-	decBalance(caller, p.Amount)
+	decSpendable(caller, p.Amount)
 	supply := getSupply()
 	newSupply := safeSub(supply, p.Amount)
 	setSupply(newSupply)
@@ -189,7 +260,7 @@ func Transfer(payload *string) *string {
 		sdk.Abort("Cannot transfer to self")
 	}
 
-	decBalance(from, p.Amount)
+	decSpendable(from, p.Amount)
 	incBalance(p.To, p.Amount)
 	emitTransfer(from, p.To, p.Amount)
 	return jsonResponse(SuccessResponse{Success: true})
@@ -243,7 +314,7 @@ func TransferFrom(payload *string) *string {
 	emitApproval(p.From, spender, newAllowance)
 
 	// Transfer tokens
-	decBalance(p.From, p.Amount)
+	decSpendable(p.From, p.Amount)
 	incBalance(p.To, p.Amount)
 	emitTransfer(p.From, p.To, p.Amount)
 	return jsonResponse(SuccessResponse{Success: true})
@@ -282,8 +353,12 @@ func Approve(payload *string) *string {
 		sdk.Abort("Cannot approve self")
 	}
 
+	// An ABSENT amount is not a zero amount. Defaulting it made a revoke that
+	// dropped or misnamed the field return success with the allowance fully
+	// intact, and made approve silently wipe an existing grant. An explicit
+	// "0" still works and is still the way to revoke.
 	if p.Amount == nil {
-		p.Amount = new(big.Int)
+		sdk.Abort("Amount required")
 	}
 
 	setAllowanceInternal(owner, p.Spender, p.Amount)
@@ -321,8 +396,12 @@ func IncreaseAllowance(payload *string) *string {
 		sdk.Abort("Cannot approve self")
 	}
 
+	// An ABSENT amount is not a zero amount. Defaulting it made a revoke that
+	// dropped or misnamed the field return success with the allowance fully
+	// intact, and made approve silently wipe an existing grant. An explicit
+	// "0" still works and is still the way to revoke.
 	if p.Amount == nil {
-		p.Amount = new(big.Int)
+		sdk.Abort("Amount required")
 	}
 
 	currentAllowance := getAllowanceInternal(owner, p.Spender)
@@ -362,8 +441,12 @@ func DecreaseAllowance(payload *string) *string {
 		sdk.Abort("Cannot approve self")
 	}
 
+	// An ABSENT amount is not a zero amount. Defaulting it made a revoke that
+	// dropped or misnamed the field return success with the allowance fully
+	// intact, and made approve silently wipe an existing grant. An explicit
+	// "0" still works and is still the way to revoke.
 	if p.Amount == nil {
-		p.Amount = new(big.Int)
+		sdk.Abort("Amount required")
 	}
 
 	currentAllowance := getAllowanceInternal(owner, p.Spender)
@@ -405,6 +488,7 @@ func ChangeOwner(payload *string) *string {
 		sdk.Abort("New owner required")
 	}
 	validateAddress(p.NewOwner)
+	assertOwnerAddress(p.NewOwner)
 
 	sdk.StateSetObject("owner", p.NewOwner)
 	emitOwnerChange(previousOwner, p.NewOwner)
@@ -481,6 +565,22 @@ func TotalSupply(_ *string) *string {
 	assertInit()
 	supply := getSupply()
 	return jsonResponse(SupplyResponse{TotalSupply: supply})
+}
+
+// SupplyInfo returns the supply figures and the mint policy, which is what a
+// wallet needs to show "x of y minted": totalSupply alone cannot say how much
+// is still mintable once anything has been burned.
+//
+//go:wasmexport supplyInfo
+func SupplyInfo(_ *string) *string {
+	assertInit()
+	return jsonResponse(SupplyInfoResponse{
+		TotalSupply: getSupply(),
+		Minted:      getMinted(),
+		MaxSupply:   getMaxSupply(),
+		Mintable:    mintableRemaining(),
+		BurnIsFinal: burnIsFinal(),
+	})
 }
 
 // GetOwnerExport returns the current contract owner.
