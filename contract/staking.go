@@ -269,6 +269,12 @@ func DistributeRewards(payload *string) *string {
 	recipients := make([]string, 0, end-p.Start)
 	amounts := make([]*big.Int, 0, end-p.Start)
 	prunable := make([]string, 0, end-p.Start)
+	// Exits this page completed on their stakers' behalf. Logged like any other
+	// claim, so a consumer tracking locked balances sees the unlock whether the
+	// staker asked for it or a payout finished it for them.
+	freed := make([]string, 0, end-p.Start)
+	freedAmounts := make([]*big.Int, 0, end-p.Start)
+	freedPending := make([]*big.Int, 0, end-p.Start)
 	total := new(big.Int)
 	var skipped uint64
 	for i := p.Start; i < end; i++ {
@@ -280,8 +286,14 @@ func DistributeRewards(payload *string) *string {
 			skipped++
 			continue
 		}
-		reward, canPrune := settleAndTake(account, now, height, denom)
-		if canPrune {
+		out := settleAndTake(account, now, height, denom)
+		reward := out.Paid
+		if out.Released.Sign() != 0 {
+			freed = append(freed, account)
+			freedAmounts = append(freedAmounts, out.Released)
+			freedPending = append(freedPending, out.Pending)
+		}
+		if out.Prunable {
 			prunable = append(prunable, account)
 		}
 		if reward.Sign() == 0 {
@@ -294,8 +306,17 @@ func DistributeRewards(payload *string) *string {
 		amounts = append(amounts, reward)
 		total = safeAdd(total, reward)
 	}
-	if total.Sign() == 0 {
+	// Completing an exit is work even when nothing was payable -- and it is
+	// exactly the case for a row parked to be expensive, whose reward is far
+	// below one token. Aborting on a zero total would roll that cleanup back and
+	// leave the row in place forever, so a page that freed something succeeds.
+	if total.Sign() == 0 && len(freed) == 0 {
 		sdk.Abort("No rewards to distribute")
+	}
+
+	// Pass 2a: report the exits this page completed.
+	for i, account := range freed {
+		emitUnstakeClaimed(account, freedAmounts[i], freedPending[i])
 	}
 
 	// Pass 2: one debit from the pool, then credit each staker.
@@ -303,10 +324,14 @@ func DistributeRewards(payload *string) *string {
 	// The transfer log names the POOL as the source, not the owner, because
 	// that is where the tokens came from: an indexer rebuilding balances from
 	// these logs has to see the pool fall, or the owner's balance will drift.
-	payFromPool(total)
-	for i, account := range recipients {
-		incBalance(account, amounts[i])
-		emitTransfer(rewardPoolAddress, account, amounts[i])
+	// A page may have freed exits without owing anything, in which case there is
+	// no bill to settle.
+	if total.Sign() != 0 {
+		payFromPool(total)
+		for i, account := range recipients {
+			incBalance(account, amounts[i])
+			emitTransfer(rewardPoolAddress, account, amounts[i])
+		}
 	}
 
 	// Pass 3: drop anyone who is now square -- no stake, nothing unbonding and
@@ -324,7 +349,7 @@ func DistributeRewards(payload *string) *string {
 	if end < stakerCount() {
 		next = end
 	}
-	emitRewardsDistributed(owner, p.Start, uint64(len(recipients)), skipped, next, total)
+	emitRewardsDistributed(owner, p.Start, uint64(len(recipients)), skipped, next, uint64(len(freed)), total)
 	return jsonResponse(SuccessResponse{Success: true})
 }
 

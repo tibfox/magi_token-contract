@@ -311,7 +311,7 @@ func TestStakingLifecycle(t *testing.T) {
 	res = CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
 	assertLogged(t, res, `{"type":"transfer","attributes":{"from":"reward_pool","to":"hive:alice","amount":"5000"}}`)
 	assertLogged(t, res, `{"type":"transfer","attributes":{"from":"reward_pool","to":"hive:bob","amount":"1500"}}`)
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"2","skipped":"0","next":"0","total":"6500"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"2","skipped":"0","next":"0","freed":"0","total":"6500"}}`)
 	balanceIs(t, ct, alice, "105000")
 	balanceIs(t, ct, bob, "61500")
 	balanceIs(t, ct, poolAddr, "43500")
@@ -334,7 +334,7 @@ func TestStakingLifecycle(t *testing.T) {
 
 	// Everyone is paid for two periods in one call. Nobody is paid twice, and
 	// nobody loses the missed week.
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"3","skipped":"0","next":"0","total":"20000"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"3","skipped":"0","next":"0","freed":"0","total":"20000"}}`)
 	balanceIs(t, ct, alice, "115000") // +10000
 	balanceIs(t, ct, bob, "67500")    // +6000
 	balanceIs(t, ct, carol, "44000")  // +4000
@@ -360,7 +360,7 @@ func TestStakingLifecycle(t *testing.T) {
 	// Half a period at the OLD 5%: Alice 2500, Carol 1000, and Bob 1500 for the
 	// blocks he served before leaving -- paid although his stake is now zero.
 	res = CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"3","skipped":"0","next":"0","total":"5000"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"3","skipped":"0","next":"0","freed":"0","total":"5000"}}`)
 	balanceIs(t, ct, alice, "117500")
 	balanceIs(t, ct, bob, "69000")
 	balanceIs(t, ct, carol, "45000")
@@ -378,7 +378,7 @@ func TestStakingLifecycle(t *testing.T) {
 	// 60000 over 1000 blocks at the rate in force when he asked = 30.
 	res = CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
 	assertLogged(t, res, `{"type":"transfer","attributes":{"from":"reward_pool","to":"hive:bob","amount":"30"}}`)
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"3","skipped":"0","next":"0","total":"170"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"3","skipped":"0","next":"0","freed":"0","total":"170"}}`)
 	balanceIs(t, ct, alice, "117600") // 1000 blocks at the new 10%
 	balanceIs(t, ct, bob, "69030")
 	balanceIs(t, ct, carol, "45040")
@@ -457,7 +457,7 @@ func TestStakingLifecycle(t *testing.T) {
 	balanceIs(t, ct, poolAddr, "30000")
 
 	res = CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, dao, true, rewardGas, "")
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:dao","start":"0","paid":"2","skipped":"0","next":"0","total":"14000"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:dao","start":"0","paid":"2","skipped":"0","next":"0","freed":"0","total":"14000"}}`)
 	balanceIs(t, ct, alice, "128000")
 	balanceIs(t, ct, carol, "49540")
 	balanceIs(t, ct, poolAddr, "16000")

@@ -471,13 +471,16 @@ func emitUnstakePeriodChanged(by string, previous, blocks uint64) {
 // end, so an operator can drive paging straight off the log without separately
 // reading stakingInfo. paid+skipped always equals the window size, so
 // start+paid+skipped == next while a sweep is in progress.
-func emitRewardsDistributed(by string, start, count, skipped, next uint64, total *big.Int) {
+func emitRewardsDistributed(by string, start, count, skipped, next, freed uint64, total *big.Int) {
 	emitEvent("rewardsDistributed", [][2]string{
 		{"by", by},
 		{"start", strconv.FormatUint(start, 10)},
 		{"paid", strconv.FormatUint(count, 10)},
 		{"skipped", strconv.FormatUint(skipped, 10)},
 		{"next", strconv.FormatUint(next, 10)},
+		// freed counts the matured exits this page completed on their stakers'
+		// behalf; each also emits its own unstakeClaimed.
+		{"freed", strconv.FormatUint(freed, 10)},
 		{"total", total.String()},
 	})
 }

@@ -689,14 +689,28 @@ reports `next: 0`. Being missed by a page only delays a staker — their accrual
 untouched and the next sweep pays it — and being paid twice is structurally
 impossible.
 
-**A known griefing vector, unfixed.** `pruneStaker` keeps any account with an
-unclaimed unbonding entry, and there is no force-claim, evict or index
-compaction. Staking 1 token and unstaking it without ever claiming parks that
-account in the staker index permanently, costing the owner **~321 RC on every
-`distributeRewards`, forever**, for two transactions and one token. 10,000 parked
-rows add ~3.21M RC per payout. `count` paging splits the bill but does not reduce
-it. Fixing it needs a design decision (force-claim, eviction, or compaction),
-so it is documented rather than patched.
+### Matured exits complete themselves
+
+A payout **completes any matured exit it walks**, rather than leaving it waiting
+to be claimed: the reward is folded in and the entry is dropped, which lifts the
+lock. No tokens move — staking locks a balance in place, so an unstake completes
+by deleting its entry, not by crediting anything.
+
+So in the ordinary case a staker never has to claim at all. `claimUnstake` stays
+the guaranteed "I want it now" path, because auto-release only fires when a
+payout actually walks the account — which needs a non-zero rate, an owner still
+distributing, and the account inside the page being processed. Each completed
+exit emits its own `unstakeClaimed`, identical to a manual claim, and
+`rewardsDistributed` carries a `freed` count.
+
+This also closes a griefing vector. `pruneStaker` will not drop an account with
+anything unbonding, so staking 1 token, unstaking it and never claiming used to
+park a row in the staker index **permanently** — ~321 RC on every payout,
+forever, bought for one token and two transactions. Such a row now cleans itself
+up on the next payout. Note the related consequence: a page that freed an exit
+but owed nothing still **succeeds**, because aborting on a zero total would roll
+the cleanup back — and a parked row's reward is far below one token, which is
+exactly the case the cleanup exists for.
 
 Accrual is what makes the staking calls dearer than plain transfers: `stake`,
 `unstake` and `claimUnstake` each settle the account first, and the payout

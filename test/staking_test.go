@@ -422,7 +422,7 @@ func TestStaking_PaysForBlocksServed(t *testing.T) {
 	res := CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
 	assertLogged(t, res, `{"type":"transfer","attributes":{"from":"reward_pool","to":"hive:alice","amount":"100"}}`)
 	assertLogged(t, res, `{"type":"transfer","attributes":{"from":"reward_pool","to":"hive:bob","amount":"50"}}`)
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"2","skipped":"0","next":"0","total":"150"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"2","skipped":"0","next":"0","freed":"0","total":"150"}}`)
 
 	balanceIs(t, ct, alice, "1100")
 	balanceIs(t, ct, bob, "550")
@@ -571,7 +571,7 @@ func TestStaking_SubTokenAccrualCarriesForward(t *testing.T) {
 	// One period: 5 * 10% = 0.5, which floors to nothing payable.
 	ct.IncrementBlocks(rewardPeriod)
 	res := CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"1","skipped":"1","next":"0","total":"100"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"1","skipped":"1","next":"0","freed":"0","total":"100"}}`)
 	balanceIs(t, ct, carol, "5")
 
 	// It was kept, not dropped: the query shows the accrual behind the zero.
@@ -592,7 +592,7 @@ func TestStaking_DistributeRewardsSkipsOwner(t *testing.T) {
 	ct.IncrementBlocks(rewardPeriod)
 
 	res := CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"1","skipped":"1","next":"0","total":"100"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"1","skipped":"1","next":"0","freed":"0","total":"100"}}`)
 	balanceIs(t, ct, alice, "1100")
 	balanceIs(t, ct, poolAddr, "1900") // paid alice, earned nothing itself
 }
@@ -750,12 +750,12 @@ func TestStaking_PayoutPagesAndReportsWhereToResume(t *testing.T) {
 	// An unpaged call covers exactly one page and says where to resume.
 	res := callRich(ct, "distributeRewards", `{}`, ownerAddress)
 	assert.True(t, res.Success, "page 1 failed: "+res.ErrMsg)
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"100","skipped":"0","next":"100","total":"10000"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"100","skipped":"0","next":"100","freed":"0","total":"10000"}}`)
 
 	// Resume where it said, and the sweep completes: next 0 means done.
 	res = callRich(ct, "distributeRewards", `{"start":100}`, ownerAddress)
 	assert.True(t, res.Success, "page 2 failed: "+res.ErrMsg)
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"100","paid":"20","skipped":"0","next":"0","total":"2000"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"100","paid":"20","skipped":"0","next":"0","freed":"0","total":"2000"}}`)
 
 	// Every staker was paid exactly once, first page and last.
 	balanceIs(t, ct, "hive:staker000", "1100")
@@ -829,14 +829,14 @@ func TestStaking_DistributeRewardsPaging(t *testing.T) {
 	// First page: alice and bob only. The window ends at index 2 of 3 stakers,
 	// so next names where the sweep must resume.
 	res := CallContract(t, ct, "distributeRewards", []byte(`{"count":2}`), nil, ownerAddress, true, rewardGas, "")
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"2","skipped":"0","next":"2","total":"150"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"2","skipped":"0","next":"2","freed":"0","total":"150"}}`)
 	balanceIs(t, ct, alice, "1100")
 	balanceIs(t, ct, bob, "550")
 	balanceIs(t, ct, carol, "200")
 
 	// Second page: carol.
 	res = CallContract(t, ct, "distributeRewards", []byte(`{"start":2,"count":2}`), nil, ownerAddress, true, rewardGas, "")
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"2","paid":"1","skipped":"0","next":"0","total":"20"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"2","paid":"1","skipped":"0","next":"0","freed":"0","total":"20"}}`)
 	balanceIs(t, ct, carol, "220")
 	balanceIs(t, ct, alice, "1100")
 }
@@ -913,17 +913,26 @@ func TestStaking_StakerIndexSurvivesLeavers(t *testing.T) {
 		`{"totalStaked":"1200","stakers":"3",`)
 
 	res := CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"3","skipped":"0","next":"0","total":"170"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"3","skipped":"0","next":"0","freed":"0","total":"170"}}`)
 	balanceIs(t, ct, alice, "1100")
 	balanceIs(t, ct, carol, "220")
 	balanceIs(t, ct, bob, "550") // the period he served, even though he left
 
-	// Once his unbonding is claimed and he is square, he drops out of the set.
+	// Once his delay is served, the payout completes his exit FOR him: he never
+	// claims, and still ends up square and out of the set.
 	ct.IncrementBlocks(28800)
-	CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
-	CallContract(t, ct, "claimUnstake", []byte(""), nil, bob, true, rewardGas, "")
+	res = CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
+	assertLogged(t, res, `{"type":"unstakeClaimed","attributes":{"account":"hive:bob","amount":"500","pending":"0"}}`)
+	// 14 + 2 for the two still staked, 7 for bob's unbonding window.
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"3","skipped":"0","next":"0","freed":"1","total":"23"}}`)
+	balanceIs(t, ct, alice, "1114")
+	balanceIs(t, ct, carol, "222")
+	balanceIs(t, ct, bob, "557")
 	CallContract(t, ct, "stakingInfo", []byte(""), nil, anyone, true, maxGas,
 		`{"totalStaked":"1200","stakers":"2",`)
+
+	// There is nothing left for him to claim.
+	assertAbort(t, ct, "claimUnstake", "", bob, "No pending unstakes")
 
 	// Re-staking puts him back in.
 	CallContract(t, ct, "stake", []byte(`{"amount":"500"}`), nil, bob, true, rewardGas, "")
@@ -1028,7 +1037,7 @@ func TestStaking_DistributeRewardsToManyStakers(t *testing.T) {
 
 	res := callRich(ct, "distributeRewards", `{}`, ownerAddress)
 	assert.True(t, res.Success, "payout failed: "+res.ErrMsg)
-	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"25","skipped":"0","next":"0","total":"2500"}}`)
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"25","skipped":"0","next":"0","freed":"0","total":"2500"}}`)
 	t.Logf("distributeRewards over %d stakers: %d gas, %d RC (%d RC per staker)",
 		stakers, res.GasUsed, res.RcUsed, int(res.RcUsed)/stakers)
 
@@ -1492,4 +1501,120 @@ func TestStaking_PartialClaimKeepsTheAccountOnTheBooks(t *testing.T) {
 	CallContract(t, ct, "claimUnstake", []byte(""), nil, alice, true, rewardGas, "")
 	CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
 	balanceIs(t, ct, alice, "1049")
+}
+
+// --- Auto-release of matured exits ---
+
+// A parked row cleans itself up on the next payout.
+//
+// This is the griefing case: stake one token, unstake it, never claim. The row
+// used to be unprunable forever (pruneStaker keeps anything with an unbonding
+// entry), so every future payout walked it at ~321 RC, bought for two
+// transactions. The payout now completes the matured exit, which lifts the lock
+// and lets the row go.
+func TestStaking_PayoutCleansUpAParkedExit(t *testing.T) {
+	ct := rewardSetup(t)
+	fundRC(ct, ownerAddress)
+
+	// A real staker, plus a griefer who parks a row and walks away.
+	CallContract(t, ct, "stake", []byte(`{"amount":"1000"}`), nil, alice, true, rewardGas, "")
+	CallContract(t, ct, "transfer", []byte(`{"to":"`+carol+`","amount":"1"}`), nil, ownerAddress, true, maxGas, "")
+	CallContract(t, ct, "stake", []byte(`{"amount":"1"}`), nil, carol, true, rewardGas, "")
+	CallContract(t, ct, "unstake", []byte(`{"amount":"1"}`), nil, carol, true, rewardGas, "")
+	CallContract(t, ct, "stakingInfo", []byte(""), nil, anyone, true, maxGas,
+		`{"totalStaked":"1000","stakers":"2",`)
+
+	// Once the delay is served, the next payout finishes carol's exit for her.
+	ct.IncrementBlocks(28800)
+	res := CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
+	assertLogged(t, res, `{"type":"unstakeClaimed","attributes":{"account":"hive:carol","amount":"1","pending":"0"}}`)
+
+	// The row is gone: alice is the only staker left, and carol's tokens are
+	// unlocked without her ever claiming.
+	CallContract(t, ct, "stakingInfo", []byte(""), nil, anyone, true, maxGas,
+		`{"totalStaked":"1000","stakers":"1",`)
+	CallContract(t, ct, "stakeOf", []byte(`{"account":"`+carol+`"}`), nil, anyone, true, maxGas,
+		`{"staked":"0","pending":"0","claimable":"0","locked":"0","available":"1","balance":"1"`)
+	CallContract(t, ct, "transfer", []byte(`{"to":"`+bob+`","amount":"1"}`), nil, carol, true, maxGas, "")
+}
+
+// A page that only frees exits, owing nothing, must still succeed.
+//
+// A parked row's reward is far below one token, so the payout pays nothing for
+// it. Aborting on a zero total would roll the cleanup back and leave the row in
+// place -- which is precisely the case the cleanup exists for.
+func TestStaking_PayoutSucceedsWhenItOnlyFreesExits(t *testing.T) {
+	ct := rewardSetup(t)
+	fundRC(ct, ownerAddress)
+	CallContract(t, ct, "transfer", []byte(`{"to":"`+carol+`","amount":"1"}`), nil, ownerAddress, true, maxGas, "")
+	CallContract(t, ct, "stake", []byte(`{"amount":"1"}`), nil, carol, true, rewardGas, "")
+	CallContract(t, ct, "unstake", []byte(`{"amount":"1"}`), nil, carol, true, rewardGas, "")
+	ct.IncrementBlocks(28800)
+
+	// Nothing whole is payable: one token at 10% for one unbonding window is a
+	// tiny fraction. The call still succeeds, and reports what it freed.
+	res := CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
+	assertLogged(t, res, `{"type":"rewardsDistributed","attributes":{"by":"hive:tibfox","start":"0","paid":"0","skipped":"1","next":"0","freed":"1","total":"0"}}`)
+	// The pool was not touched, because nothing was owed.
+	balanceIs(t, ct, poolAddr, "2000")
+	CallContract(t, ct, "stakingInfo", []byte(""), nil, anyone, true, maxGas,
+		`{"totalStaked":"0","stakers":"0",`)
+
+	// And with the row gone there is genuinely nothing left to do.
+	assertAbort(t, ct, "distributeRewards", `{}`, ownerAddress, "No stakers")
+}
+
+// An exit that has NOT matured is left alone.
+func TestStaking_PayoutDoesNotFreeAnUnmaturedExit(t *testing.T) {
+	ct := rewardSetup(t)
+	fundRC(ct, ownerAddress)
+	CallContract(t, ct, "stake", []byte(`{"amount":"1000"}`), nil, alice, true, rewardGas, "")
+	ct.IncrementBlocks(rewardPeriod)
+	CallContract(t, ct, "unstake", []byte(`{"amount":"400"}`), nil, alice, true, rewardGas, "")
+
+	// One block before release: still locked, still pending, still on the books.
+	ct.IncrementBlocks(28799)
+	res := CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
+	assert.NotContains(t, logLines(res), `{"type":"unstakeClaimed","attributes":{"account":"hive:alice","amount":"400","pending":"0"}}`)
+	CallContract(t, ct, "pendingUnstakes", []byte(`{"account":"`+alice+`"}`), nil, anyone, true, maxGas,
+		`{"entries":[{"amount":"400","releaseBlock":"230400","claimable":false}],"total":"400","claimable":"0"`)
+	// 600 staked plus 400 still unbonding keeps all 1000 locked. Her rewards are
+	// spendable on top of that, which is why the lock is asserted directly
+	// rather than by trying to move one token.
+	CallContract(t, ct, "stakeOf", []byte(`{"account":"`+alice+`"}`), nil, anyone, true, maxGas,
+		`{"staked":"600","pending":"400","claimable":"0","locked":"1000"`)
+
+	// One block later it is freed.
+	ct.IncrementBlocks(1)
+	res = CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
+	assertLogged(t, res, `{"type":"unstakeClaimed","attributes":{"account":"hive:alice","amount":"400","pending":"0"}}`)
+	CallContract(t, ct, "transfer", []byte(`{"to":"`+bob+`","amount":"400"}`), nil, alice, true, maxGas, "")
+}
+
+// claimUnstake stays the guaranteed path, and the two cannot double-release.
+//
+// Auto-release only fires when a payout walks the account, which needs a
+// non-zero rate, an owner still distributing, and the account inside the page.
+// A staker who wants their tokens now must still be able to take them.
+func TestStaking_ClaimStillWorksAlongsideAutoRelease(t *testing.T) {
+	ct := rewardSetup(t)
+	fundRC(ct, ownerAddress)
+	CallContract(t, ct, "stake", []byte(`{"amount":"1000"}`), nil, alice, true, rewardGas, "")
+	CallContract(t, ct, "unstake", []byte(`{"amount":"1000"}`), nil, alice, true, rewardGas, "")
+	ct.IncrementBlocks(28800)
+
+	// The staker claims for herself, before any payout.
+	res := CallContract(t, ct, "claimUnstake", []byte(""), nil, alice, true, rewardGas, "")
+	assertLogged(t, res, `{"type":"unstakeClaimed","attributes":{"account":"hive:alice","amount":"1000","pending":"0"}}`)
+
+	// The payout then has nothing left to free -- it pays the reward and does
+	// not claim the same 1000 a second time.
+	res = CallContract(t, ct, "distributeRewards", []byte(`{}`), nil, ownerAddress, true, rewardGas, "")
+	assert.NotContains(t, logLines(res), `{"type":"unstakeClaimed","attributes":{"account":"hive:alice","amount":"1000","pending":"0"}}`)
+	balanceIs(t, ct, alice, "1014")
+	CallContract(t, ct, "stakeOf", []byte(`{"account":"`+alice+`"}`), nil, anyone, true, maxGas,
+		`{"staked":"0","pending":"0","claimable":"0","locked":"0","available":"1014","balance":"1014"`)
+
+	// Nothing to claim twice.
+	assertAbort(t, ct, "claimUnstake", "", alice, "No pending unstakes")
 }

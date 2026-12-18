@@ -235,14 +235,44 @@ func payableOf(account string) *big.Int {
 	return new(big.Int).Div(getAccrued(account), rewardDenominator())
 }
 
-// settleAndTake settles an account and removes its payable tokens in ONE pass, for the payout loop.
+// settleOutcome is what settling one account during a payout produced.
+type settleOutcome struct {
+	// Paid is the whole tokens payable to the account right now.
+	Paid *big.Int
+	// Released is the principal whose lock just lifted: a matured exit that the
+	// payout completed on the staker's behalf.
+	Released *big.Int
+	// Pending is the principal still locked after that.
+	Pending *big.Int
+	// Prunable reports that the account is square and can leave the index.
+	Prunable bool
+}
+
+// settleAndTake settles an account, completes any matured exit and removes its
+// payable tokens, in ONE pass, for the payout loop.
 //
-// Done separately they read the same four keys twice and write the accrual
-// twice, and then pruneStaker reads three of them a third time. Over a few
-// hundred stakers those are the most expensive host calls in the contract, so
-// the payout path reads each piece of state once and reports back whether the
-// account can be dropped from the set.
-func settleAndTake(account string, now *big.Int, h uint64, denom *big.Int) (paid *big.Int, prunable bool) {
+// Doing it per account rather than per entrypoint is what keeps the payout
+// affordable: host calls are the expensive thing in the loop, so each account is
+// read and rewritten once.
+//
+// A MATURED EXIT IS COMPLETED HERE rather than left waiting to be claimed. Its
+// reward is folded in and the entry is DROPPED, which lifts the lock. No tokens
+// move: staking locks a balance in place, so an unstake completes by deleting
+// its entry, not by crediting anything -- which is why this costs a delete
+// rather than a transfer.
+//
+// Two reasons it belongs here. A staker who unstakes and walks away gets their
+// tokens back without having to come and ask. And an unclaimed matured entry
+// used to pin its account in the staker index forever -- pruneStaker will not
+// drop an account with anything unbonding -- so staking and unstaking one token
+// and never claiming parked a row that every future payout had to walk, at
+// ~321 RC each, bought for two transactions. Completing the exit here means
+// such a row cleans itself up on the next payout.
+//
+// claimUnstake stays the guaranteed path: this only fires when a payout happens
+// to walk the account, which needs a non-zero rate, an owner still distributing,
+// and the account inside the page being processed.
+func settleAndTake(account string, now *big.Int, h uint64, denom *big.Int) settleOutcome {
 	ck, acr := getAccrual(account)
 	staked := getStaked(account)
 
@@ -251,32 +281,39 @@ func settleAndTake(account string, now *big.Int, h uint64, denom *big.Int) (paid
 	}
 
 	entries := getUnbonding(account)
-	matured := false
-	for i := range entries {
-		if entries[i].Reward.Sign() > 0 && entries[i].ReleaseBlock <= h {
-			acr = safeAdd(acr, entries[i].Reward)
-			entries[i].Reward = new(big.Int)
-			matured = true
+	released := new(big.Int)
+	remaining := make([]unbondEntry, 0, len(entries))
+	for _, e := range entries {
+		if e.ReleaseBlock <= h {
+			// The whole delay was served, so the reward for it is earned and the
+			// principal is free. Adding a Reward already zeroed by an earlier
+			// settle() adds nothing, so this cannot double-count.
+			acr = safeAdd(acr, e.Reward)
+			released = safeAdd(released, e.Amount)
+			continue
 		}
+		remaining = append(remaining, e)
 	}
-	if matured {
-		setUnbonding(account, entries)
+	if released.Sign() != 0 {
+		setUnbonding(account, remaining)
 	}
 
-	paid = new(big.Int).Div(acr, denom)
+	paid := new(big.Int).Div(acr, denom)
 	if paid.Sign() != 0 {
 		// Keep the remainder: dust carries forward rather than being dropped.
 		acr = new(big.Int).Sub(acr, new(big.Int).Mul(paid, denom))
 	}
 	setAccrual(account, now, acr)
 
-	// Same test as pruneStaker, from the values already in hand.
-	prunable = staked.Sign() == 0 && len(entries) == 0 && acr.Cmp(denom) < 0
-	return paid, prunable
+	return settleOutcome{
+		Paid:     paid,
+		Released: released,
+		Pending:  pendingTotal(remaining),
+		// Same test as pruneStaker, from the values already in hand.
+		Prunable: staked.Sign() == 0 && len(remaining) == 0 && acr.Cmp(denom) < 0,
+	}
 }
 
-// accruedView reports an account's accrual as if settled to this block, for
-// queries, without writing anything.
 func accruedView(account string) *big.Int {
 	ck, acr := getAccrual(account)
 	now := accNow()
