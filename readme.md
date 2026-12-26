@@ -262,8 +262,23 @@ State: `rw|{staking contract id}` = `{amount}|{seconds}|{since}|{before}|{end}|{
 GOTOOLCHAIN=go1.25.10 go test ./test/...
 ```
 
-The suite needs `test/artifacts/main.wasm`, which is not committed — build it
-first. On a host whose default Go is 1.27 the WasmEdge cgo binding dies with
+The suite needs three artifacts under `test/artifacts/`, none of them committed —
+build them first:
+
+```sh
+F="-gc=custom -scheduler=none -panic=trap -no-debug -target=wasm-unknown"
+GOWORK=off GOTOOLCHAIN=go1.25.10 tinygo build $F -o test/artifacts/main.wasm ./contract
+GOWORK=off GOTOOLCHAIN=go1.25.10 tinygo build $F -tags nopause -o test/artifacts/token-nopause.wasm ./contract
+GOWORK=off GOTOOLCHAIN=go1.25.10 tinygo build $F -o test/artifacts/stakingstub.wasm ./stakingstub
+```
+
+`token-nopause.wasm` and `stakingstub.wasm` are for the reward tests only
+(`test/reward_test.go`). `set_reward` and `pay_reward` are not in the default
+build at all, and `pay_reward` can only be reached from another contract, so
+those tests need the no-pause build and the stand-in staking contract in
+`stakingstub/`.
+
+On a host whose default Go is 1.27 the WasmEdge cgo binding dies with
 `invalid pointer found on stack` before any test runs, which is why the toolchain
 is pinned here too.
 
@@ -287,6 +302,7 @@ magi_token/
 │   ├── types_tinyjson.go  # JSON serialization (tinyjson)
 │   ├── reward.go          # Rewards for stakers (builds without a pause)
 │   └── events.go          # Event emission
+├── stakingstub/           # Stand-in staking contract, for the reward tests
 ├── sdk/                   # VSC SDK bindings
 ├── test/
 │   ├── basic_test.go      # Core token tests (init, mint, transfer, burn)
@@ -295,6 +311,7 @@ magi_token/
 │   ├── bigint_test.go     # Big integer arithmetic & overflow tests
 │   ├── edge_cases_test.go # Edge cases & negative tests
 │   ├── lifecycle_test.go  # Comprehensive lifecycle test
+│   ├── reward_test.go     # Rewards for stakers (set_reward, pay_reward)
 │   ├── helpers_test.go    # Test utilities
 │   └── artifacts/         # Compiled WASM
 └── readme.md
